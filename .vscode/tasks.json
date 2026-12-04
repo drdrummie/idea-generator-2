@@ -1,0 +1,61 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Start server",
+      "detail": "node server/index.ts on http://localhost:8300",
+      "type": "shell",
+      "command": "bash -lc '. \"$HOME/.nvm/nvm.sh\" >/dev/null 2>&1; nvm use 25 >/dev/null 2>&1; npm start'",
+      "group": { "kind": "build", "isDefault": true },
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "idea-generator",
+        "pattern": { "regexp": "^$" },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "idea-generator-2@",
+          "endsPattern": "Idégeneratorn: http"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "Start server (dev, auto-reload)",
+      "detail": "node --watch on server/ and the shared pure modules",
+      "type": "shell",
+      "command": "bash -lc '. \"$HOME/.nvm/nvm.sh\" >/dev/null 2>&1; nvm use 25 >/dev/null 2>&1; npm run dev'",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "idea-generator-dev",
+        "pattern": { "regexp": "^$" },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "idea-generator-2@",
+          "endsPattern": "Idégeneratorn: http"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "Test",
+      "detail": "node --test, 50 tests, no network",
+      "type": "shell",
+      "command": "bash -lc '. \"$HOME/.nvm/nvm.sh\" >/dev/null 2>&1; nvm use 25 >/dev/null 2>&1; npm test'",
+      "group": "test",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    }
+  ]
+}
