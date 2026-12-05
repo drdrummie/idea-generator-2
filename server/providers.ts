@@ -8,7 +8,7 @@
 
 import Anthropic from '@anthropic-ai/sdk';
 
-export type ProviderId = 'openrouter' | 'anthropic' | 'openai' | 'azure' | 'ollama' | 'mlx' | 'lmstudio' | 'custom';
+export type ProviderId = 'openrouter' | 'anthropic' | 'openai' | 'azure' | 'ollama' | 'ollama-cloud' | 'mlx' | 'lmstudio' | 'custom';
 export type Role = 'distill' | 'expand' | 'combine' | 'judge' | 'summary' | 'research' | 'x' | 'brief';
 export const ROLES: Role[] = ['distill', 'expand', 'combine', 'judge', 'summary', 'research', 'x', 'brief'];
 
@@ -58,6 +58,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     note: 'Neither GitHub Copilot nor Microsoft Copilot has a completion API for apps, and GitHub Models was retired on 30 July 2026 (GitHub points to Microsoft Foundry). The models behind both Copilots are reachable here: base URL https://<resource>.openai.azure.com/openai/v1, model = deployment name.',
   },
   ollama: { label: 'Ollama (local)', type: 'ollama', needsKey: false, local: true },
+  'ollama-cloud': { label: 'Ollama Cloud', type: 'ollama', base: 'https://ollama.com', env: 'OLLAMA_API_KEY', needsKey: true },
   mlx: { label: 'MLX · mlx_lm.server (local)', type: 'openai', needsKey: false, local: true },
   lmstudio: { label: 'LM Studio (local)', type: 'openai', needsKey: false, local: true },
   custom: { label: 'Other OpenAI-compatible', type: 'openai', env: 'CUSTOM_API_KEY', needsKey: false },
@@ -221,33 +222,39 @@ async function openaiChat(settings: AppSettings, p: ProviderId, model: string, r
   throw new ProviderError('provider_error', lastError || `${PROVIDERS[p].label} failed`);
 }
 
-async function ollamaChat(settings: AppSettings, model: string, r: ChatRequest): Promise<ChatResult> {
+async function ollamaChat(settings: AppSettings, p: 'ollama' | 'ollama-cloud', model: string, r: ChatRequest): Promise<ChatResult> {
   if (r.plugins) throw new ProviderError('no_search', 'Ollama cannot search the web; use an OpenRouter model for the X scout');
-  const base = baseFor(settings, 'ollama');
+  const base = baseFor(settings, p);
+  const key = keyFor(settings, p);
+  if (PROVIDERS[p].needsKey && !key) throw new ProviderError('no_key', `${PROVIDERS[p].label}: no API key (Settings → Providers)`);
+  const cloud = p === 'ollama-cloud';
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (key) headers.Authorization = `Bearer ${key}`;
   // Native API: think:false stops reasoning models (qwen3) spending every token on thinking,
   // and format takes the JSON Schema directly. (Measured: qwen3:8b ~14 s, valid JSON.)
   const body: any = {
-    model, stream: false, think: false, format: r.schema,
+    model, stream: false, think: false,
     options: { temperature: r.temperature, num_predict: r.maxTokens ?? 1200 },
-    messages: [{ role: 'system', content: r.system }, { role: 'user', content: r.user }],
+    messages: [{ role: 'system', content: r.system + (cloud ? promptJsonRule(r.schema) : '') }, { role: 'user', content: r.user }],
   };
+  if (!cloud) body.format = r.schema;
   for (let attempt = 0; attempt < 3; attempt++) {
     let res: Response;
     try {
-      res = await fetch(`${base}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(300_000) });
+      res = await fetch(`${base}/api/chat`, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(300_000) });
     } catch (e: any) {
-      throw new ProviderError('unreachable', `Ollama at ${base} is not reachable (${e?.cause?.code ?? e.message}). Is it running?`);
+      throw new ProviderError('unreachable', `${PROVIDERS[p].label} at ${base} is not reachable (${e?.cause?.code ?? e.message}).`);
     }
     const text = await res.text();
     if (res.status === 400 && 'think' in body && /think/i.test(text)) { delete body.think; continue; }
-    if (!res.ok) throw new ProviderError('provider_error', `Ollama ${res.status}: ${text.slice(0, 300)}`);
+    if (!res.ok) throw new ProviderError(res.status === 401 || res.status === 403 ? 'bad_key' : 'provider_error', `${PROVIDERS[p].label} ${res.status}: ${text.slice(0, 300)}`);
     try {
       return { value: extractJson(JSON.parse(text).message?.content ?? ''), costUsd: 0 };
     } catch (e: any) {
-      if (attempt === 2) throw new ProviderError('provider_error', `Ollama ${model}: ${e.message}`);
+      if (attempt === 2) throw new ProviderError('provider_error', `${PROVIDERS[p].label} ${model}: ${e.message}`);
     }
   }
-  throw new ProviderError('provider_error', `Ollama ${model} failed`);
+  throw new ProviderError('provider_error', `${PROVIDERS[p].label} ${model} failed`);
 }
 
 const anthropicClients = new Map<string, Anthropic>();
@@ -299,7 +306,7 @@ export function makeChat(getSettings: () => AppSettings): ChatFn {
     if (!model) throw new ProviderError('bad_model', `No model given in "${r.model}"`);
     const def = PROVIDERS[provider];
     if (def.type === 'anthropic') return anthropicChat(settings, model, r);
-    if (def.type === 'ollama') return ollamaChat(settings, model, r);
+    if (provider === 'ollama' || provider === 'ollama-cloud') return ollamaChat(settings, provider, model, r);
     return openaiChat(settings, provider, model, r);
   };
 }
@@ -324,7 +331,11 @@ export async function listModels(settings: AppSettings, p: ProviderId): Promise<
       for await (const m of anthropicClient(key).models.list()) out.push(m.id);
       return out;
     }
-    if (p === 'ollama') return ((await get(`${base}/api/tags`)).models ?? []).map((m: any) => m.name);
+    if (p === 'ollama' || p === 'ollama-cloud') {
+      if (PROVIDERS[p].needsKey && !key) throw new ProviderError('no_key', 'No API key');
+      const headers = key ? { Authorization: `Bearer ${key}` } : {};
+      return ((await get(`${base}/api/tags`, headers)).models ?? []).map((m: any) => m.name);
+    }
     if (!base) throw new ProviderError('no_base_url', 'Set a base URL first');
     if (PROVIDERS[p].needsKey && !key) throw new ProviderError('no_key', 'No API key');
     const headers: Record<string, string> = key ? (p === 'azure' ? { 'api-key': key } : { Authorization: `Bearer ${key}` }) : {};

@@ -30,7 +30,7 @@ Each board has a **goal** that every step works toward. Seed it with a thought, 
   - *Report*: totals, cross-board conclusions, every project with its start command, and one card per board. Exports to Markdown.
 - **Exhibition mode.** Fullscreen, the camera follows new ideas, and visitors type seeds. It runs together with automatic mode.
 - **Providers per role.** Every role has its own model, written `provider:model`. The roles are distill, branch, cross, judge, summary, research scout, X scout and project brief.
-  - **Hosted:** OpenRouter, Anthropic (official SDK) and OpenAI.
+  - **Hosted:** OpenRouter, Anthropic (official SDK), OpenAI and Ollama Cloud.
   - **Copilot models:** neither GitHub Copilot nor Microsoft Copilot has a completion API for apps, and GitHub Models was retired on 30 July 2026. GitHub points to Microsoft Foundry, so the models behind both Copilots are reached through the Azure OpenAI / Microsoft Foundry provider.
   - **Local:** Ollama, MLX (`mlx_lm.server`), LM Studio, or any OpenAI-compatible URL.
 - **Swedish and English** interface. Generated text follows the language of its seed.
@@ -46,7 +46,15 @@ npm test             # 50 tests, fake LLM, no network
 npm run calibrate    # real judge vs. reference ideas (~$0.07); -- --model ollama:qwen3:8b for others
 ```
 
-All app settings live in the browser (localStorage), including API keys, models per role, provider addresses, the projects folder and the global budget. The browser pushes them to the local server, which keeps them in memory only and never writes keys to disk. Environment variables (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY`) work as a fallback.
+All app settings live in the browser (localStorage), including API keys, models per role, provider addresses, the projects folder and the global budget. The browser pushes them to the local server, which keeps them in memory only and never writes keys to disk. Environment variables (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY`, `OLLAMA_API_KEY`) work as a fallback.
+
+### Choosing models
+
+1. In app settings, enter an [Ollama API key](https://ollama.com/settings/keys) under **Ollama Cloud**. **Test** loads its model catalog for suggestions; the catalog is public, so the key is checked only when a chat request is made.
+2. Select a model from each role's dropdown, or enter `ollama-cloud:<model from the catalog>` manually, for example `ollama-cloud:gemma4:31b`. Catalogs are kept until the page is reloaded; test the provider again after a reload. Branch is `expand`, cross is `combine`, and jury is `judge`. Board settings can override these choices; empty fields inherit app settings. Existing OpenRouter defaults remain until changed.
+3. Use `ollama:<model>` for local Ollama and `custom:<model>` for a custom OpenAI-compatible endpoint. An unprefixed model is routed to OpenRouter. The X scout requires a supported Grok model through OpenRouter; disable that scout if you do not use it.
+
+Ollama Cloud does not support structured outputs, so the app requests JSON in the prompt; model output may not always be valid. Test a new jury with `npm run calibrate -- --model ollama-cloud:gemma4:31b` before relying on its scores. Ollama Cloud does not report costs to the app: its spend is **not** included in the board or global dollar limits, even when set to 0.
 
 The server listens on 127.0.0.1 only. There is no login, and keys pass through it, so **do not expose it** as is.
 

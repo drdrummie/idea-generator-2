@@ -187,7 +187,7 @@ export function createHandler({ repo, engine, autopilot, runtime, publicDir }: D
       return providerStatus();
     }],
     ['GET', /^\/api\/providers$/, () => providerStatus()],
-    ['POST', /^\/api\/providers\/([a-z]+)\/models$/, async ([id]) => {
+    ['POST', /^\/api\/providers\/([a-z-]+)\/models$/, async ([id]) => {
       if (!(id in PROVIDERS)) throw new AppError(404, 'not_found', 'Unknown provider');
       try {
         return { models: await listModels(runtime.get(), id as ProviderId) };

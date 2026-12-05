@@ -92,6 +92,24 @@ const newBoard = async (extra: object = {}) => (await api('POST', '/api/boards',
 const seed = async (boardId: number, text: string) => (await api('POST', `/api/boards/${boardId}/seed`, { text })).data.idea;
 const lastCall = (schema: string) => [...calls].reverse().find((c) => c.schemaName === schema)!;
 
+test('Ollama Cloud model catalog is reachable through the provider API', async () => {
+  const provider = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ models: [{ name: 'gemma4:31b' }] }));
+  });
+  await new Promise<void>((resolve) => provider.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = provider.address();
+    assert.ok(address && typeof address !== 'string');
+    await api('PUT', '/api/runtime-settings', { ...settings, keys: { 'ollama-cloud': 'test-key' }, baseUrls: { 'ollama-cloud': `http://127.0.0.1:${address.port}` } });
+    const response = await api('POST', '/api/providers/ollama-cloud/models', {});
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.data.models, ['gemma4:31b']);
+  } finally {
+    await new Promise<void>((resolve, reject) => provider.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
 test('full loop: seed → background judge → expand → combine → export', async () => {
   judgeScores = { originality: 3, feasibility: 3, impact: 3 };
   const board = await newBoard({ goal: 'Färre bilresor i staden' });

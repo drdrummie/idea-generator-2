@@ -640,7 +640,7 @@ async function boardSettingsDialog() {
   const pace = inp(c.autopilotSeconds, { type: 'number', min: 3, max: 3600 });
   const sph = inp(c.rate.stepsPerHour, { type: 'number', min: 1, max: 3600 });
   const usd = inp(c.rate.usdPerDay, { type: 'number', min: 0, step: 0.1 });
-  const models = Object.fromEntries(ROLES.map((r) => [r, inp(c.models?.[r] ?? '', { placeholder: S.settings.models[r], list: 'model-list' })]));
+  const models = Object.fromEntries(ROLES.map((r) => [r, inp(c.models?.[r] ?? '', { placeholder: S.settings.models[r] })]));
 
   const dlg = dialog('dlg', t('boardSettings'), [
     h('fieldset', {}, h('legend', {}, t('general')), field(t('title'), title), field(t('goal'), goal), field(t('language'), lang)),
@@ -673,8 +673,8 @@ async function boardSettingsDialog() {
     h('fieldset', {}, h('legend', {}, t('autopilot')),
       field(t('mode'), mode), h('div', { class: 'grid3' }, field(t('pace'), pace), field(t('stepsPerHour'), sph), field(t('usdPerDay'), usd)),
       h('small', { class: 'muted' }, t('rateNote'))),
-    h('fieldset', {}, h('legend', {}, t('models')), h('small', { class: 'muted' }, t('modelsBoardNote')),
-      h('div', { class: 'grid2' }, ROLES.map((r) => field(t(`role_${r}`), models[r])))),
+    h('fieldset', {}, h('legend', {}, t('models')), h('small', { class: 'muted' }, `${t('modelsBoardNote')} ${t('modelsFormatNote')}`),
+      h('div', { class: 'grid2' }, ROLES.map((r) => modelField(r, models[r])))),
     h('button', {
       class: 'btn danger small', type: 'button',
       onclick: async () => {
@@ -712,15 +712,40 @@ async function boardSettingsDialog() {
 
 const PROVIDER_LABELS = {
   openrouter: 'OpenRouter', anthropic: 'Anthropic', openai: 'OpenAI',
-  azure: 'Azure OpenAI / Microsoft Foundry (Copilot models)', ollama: 'Ollama', mlx: 'MLX (mlx_lm.server)', lmstudio: 'LM Studio', custom: 'OpenAI-compatible',
+  azure: 'Azure OpenAI / Microsoft Foundry (Copilot models)', ollama: 'Ollama', 'ollama-cloud': 'Ollama Cloud', mlx: 'MLX (mlx_lm.server)', lmstudio: 'LM Studio', custom: 'OpenAI-compatible',
 };
 const HAS_URL = ['ollama', 'mlx', 'lmstudio', 'azure', 'custom'];
-const HAS_KEY = ['openrouter', 'anthropic', 'openai', 'azure', 'custom'];
+const HAS_KEY = ['openrouter', 'anthropic', 'openai', 'azure', 'ollama-cloud', 'custom'];
 const modelCatalog = new Map();
 
+function populateModelSelect(select) {
+  const hasModels = [...modelCatalog.values()].some((ids) => ids.length);
+  clear(select,
+    h('option', { value: '' }, t(hasModels ? 'selectModel' : 'testProviderFirst')),
+    [...modelCatalog.entries()].filter(([, ids]) => ids.length).map(([p, ids]) =>
+      h('optgroup', { label: PROVIDER_LABELS[p] }, ids.map((id) => h('option', { value: `${p}:${id}` }, `${p}:${id}`)))),
+  );
+  select.disabled = !hasModels;
+  select.value = '';
+}
+
+function modelField(role, input) {
+  const label = t(`role_${role}`);
+  const id = `model-${role}`;
+  input.id = id;
+  const select = h('select', {
+    class: 'model-select', 'aria-label': `${label}: ${t('selectModel')}`,
+    onchange: (e) => {
+      if (e.target.value) input.value = e.target.value;
+      e.target.value = '';
+    },
+  });
+  populateModelSelect(select);
+  return h('div', { class: 'field' }, h('label', { for: id }, label), input, select);
+}
+
 function refreshModelList() {
-  const dl = $('#model-list');
-  clear(dl, [...modelCatalog.entries()].flatMap(([p, ids]) => ids.slice(0, 400).map((id) => h('option', { value: `${p}:${id}` }))));
+  for (const select of document.querySelectorAll('#dlg .model-select')) populateModelSelect(select);
 }
 
 function appSettingsDialog() {
@@ -738,7 +763,7 @@ function appSettingsDialog() {
         h('span', { class: `badge ${st?.keySource ? 'ok' : st?.local ? '' : 'warn'}` },
           st?.local ? t('local') : st?.keySource ? t(`keyFrom_${st.keySource}`) : t('keyMissing')),
       ),
-      st?.note ? h('small', { class: 'muted' }, st.note) : null,
+      p === 'ollama-cloud' ? h('small', { class: 'muted' }, t('ollamaCloudNote')) : st?.note ? h('small', { class: 'muted' }, st.note) : null,
       h('div', { class: 'row' }, keys[p], urls[p],
         h('button', {
           class: 'btn small', type: 'button',
@@ -755,7 +780,7 @@ function appSettingsDialog() {
         }, t('test')), result),
     );
   });
-  const models = Object.fromEntries(ROLES.map((r) => [r, h('input', { value: s.models[r], list: 'model-list', placeholder: DEFAULTS.models[r] })]));
+  const models = Object.fromEntries(ROLES.map((r) => [r, h('input', { value: s.models[r], placeholder: DEFAULTS.models[r] })]));
   const root = h('input', { value: s.projectsRoot });
   const budget = h('input', { type: 'number', min: 0, step: 0.5, value: s.maxUsdPerDay });
   const spend = S.providers ? t('spend', { today: S.providers.spentToday.toFixed(3), total: S.providers.spentTotal.usd.toFixed(3) }) : '';
@@ -776,7 +801,7 @@ function appSettingsDialog() {
   const dlg = dialog('dlg', t('appSettings'), [
     h('p', { class: 'small muted' }, t('settingsNote')),
     h('fieldset', {}, h('legend', {}, t('providers')), rows),
-    h('fieldset', {}, h('legend', {}, t('models')), h('div', { class: 'grid2' }, ROLES.map((r) => field(t(`role_${r}`), models[r]))),
+    h('fieldset', {}, h('legend', {}, t('models')), h('small', { class: 'muted' }, t('modelsFormatNote')), h('div', { class: 'grid2' }, ROLES.map((r) => modelField(r, models[r]))),
       h('small', { class: 'muted' }, t('calibrateNote'))),
     h('fieldset', {}, h('legend', {}, 'Claude Code'), field(t('projectsRoot'), root)),
     h('fieldset', {}, h('legend', {}, t('autopilot')), field(t('globalBudget'), budget, spend)),

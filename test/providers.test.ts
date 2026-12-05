@@ -6,6 +6,7 @@ import { createServer, type Server } from 'node:http';
 import {
   DEFAULT_APP_SETTINGS, extractJson, keyFor, listModels, makeChat, mergeAppSettings, parseModel, ProviderError, type AppSettings,
 } from '../server/providers.ts';
+import { providerOf, providersInUse } from '../public/js/settings.js';
 
 type Seen = { path: string; headers: Record<string, any>; body: any };
 const seen: Seen[] = [];
@@ -38,6 +39,9 @@ const oaiAnswer = (content: string, extra: object = {}) => ({ choices: [{ messag
 test('model references: provider prefix, Ollama tags, bare OpenRouter slugs', () => {
   assert.deepEqual(parseModel('openrouter:anthropic/claude-sonnet-5.5'), { provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5' });
   assert.deepEqual(parseModel('ollama:qwen3:8b'), { provider: 'ollama', model: 'qwen3:8b' });
+  assert.deepEqual(parseModel('ollama-cloud:gemma4:31b'), { provider: 'ollama-cloud', model: 'gemma4:31b' });
+  assert.equal(providerOf('ollama-cloud:gemma4:31b'), 'ollama-cloud');
+  assert.deepEqual(providersInUse({ models: Object.fromEntries(['distill', 'expand', 'combine', 'judge', 'summary', 'research', 'x', 'brief'].map((r) => [r, 'ollama-cloud:gemma4:31b'])) }), ['ollama-cloud']);
   assert.deepEqual(parseModel('anthropic/claude-sonnet-5.5'), { provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5' });
   assert.deepEqual(parseModel('anthropic:claude-opus-5-5'), { provider: 'anthropic', model: 'claude-opus-5-5' });
 });
@@ -137,6 +141,37 @@ test('Ollama: native API with think:false and the schema as format', async () =>
   assert.ok(!('think' in seen.at(-1)!.body), 'retried without think');
 });
 
+test('Ollama Cloud: native chat with bearer key and schema in prompt, without structured output', async () => {
+  seen.length = 0;
+  script = () => ({ status: 200, body: { message: { content: '```json\n{"title":"Cloud"}\n```' } } });
+  const s = mergeAppSettings({ baseUrls: { 'ollama-cloud': base }, keys: { 'ollama-cloud': 'cloud-key' } });
+  const out = await makeChat(() => s)(req('ollama-cloud:gemma4:31b'));
+  assert.deepEqual(out.value, { title: 'Cloud' });
+  assert.equal(seen[0].path, '/api/chat');
+  assert.equal(seen[0].headers.authorization, 'Bearer cloud-key');
+  assert.equal(seen[0].body.model, 'gemma4:31b');
+  assert.equal(seen[0].body.format, undefined);
+  assert.match(seen[0].body.messages[0].content, /JSON Schema/);
+  assert.match(seen[0].body.messages[0].content, /"title"/);
+  assert.equal(out.costUsd, 0);
+  await assert.rejects(makeChat(() => s)({ ...req('ollama-cloud:gemma4:31b'), plugins: [{}] }), (e: any) => e.code === 'no_search');
+
+  script = () => ({ status: 401, body: { error: 'bad key' } });
+  await assert.rejects(makeChat(() => s)(req('ollama-cloud:gemma4:31b')), (e: any) => e.code === 'bad_key');
+});
+
+test('Ollama Cloud: missing key is reported before chat or model listing', async () => {
+  const previous = process.env.OLLAMA_API_KEY;
+  delete process.env.OLLAMA_API_KEY;
+  try {
+    const s = settingsWith({ baseUrls: { 'ollama-cloud': base } });
+    await assert.rejects(makeChat(() => s)(req('ollama-cloud:gemma4:31b')), (e: any) => e.code === 'no_key');
+    await assert.rejects(listModels(s, 'ollama-cloud'), (e: any) => e.code === 'no_key');
+  } finally {
+    if (previous !== undefined) process.env.OLLAMA_API_KEY = previous;
+  }
+});
+
 test('Anthropic (SDK): output_config with JSON schema and low effort, no temperature, cost from usage', async () => {
   seen.length = 0;
   script = () => ({
@@ -164,6 +199,8 @@ test('model lists double as a connection test', async () => {
     s.path === '/api/tags' ? { status: 200, body: { models: [{ name: 'qwen3:8b' }, { name: 'gemma3:4b' }] } }
     : { status: 200, body: { data: [{ id: 'b' }, { id: 'a' }] } };
   assert.deepEqual(await listModels(settingsWith({ baseUrls: { ollama: base } }), 'ollama'), ['qwen3:8b', 'gemma3:4b']);
+  assert.deepEqual(await listModels(settingsWith({ baseUrls: { 'ollama-cloud': base }, keys: { 'ollama-cloud': 'cloud-key' } }), 'ollama-cloud'), ['qwen3:8b', 'gemma3:4b']);
+  assert.equal(seen.at(-1)!.headers.authorization, 'Bearer cloud-key');
   assert.deepEqual(await listModels(settingsWith({ baseUrls: { mlx: base } }), 'mlx'), ['a', 'b']);
   await assert.rejects(listModels(settingsWith({ baseUrls: { mlx: 'http://127.0.0.1:1' } }), 'mlx'), (e: any) => e.code === 'unreachable');
 });
